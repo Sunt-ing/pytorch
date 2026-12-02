@@ -933,10 +933,11 @@ class FileSystemReader(StorageReader):
                     if req.type == LoadItemType.BYTE_IO:
                         planner.load_bytes(req, cast(io.BytesIO, item))
                     else:
-                        tensor = cast(Tensor, item)
-                        target_tensor = self._resolve_item(req, tensor, planner)
-                        target_tensor.copy_(tensor)
+                        item = cast(Tensor, item)
+                        target_tensor = self._resolve_item(req, item, planner)
+                        target_tensor.copy_(item)
                         planner.commit_tensor(req, target_tensor)
+                    del item
 
         fut: Future = Future()
         fut.set_result(None)

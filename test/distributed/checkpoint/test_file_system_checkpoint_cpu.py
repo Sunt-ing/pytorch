@@ -30,6 +30,7 @@ from torch.distributed.checkpoint._extension import ZStandard
 from torch.distributed.checkpoint.api import CheckpointException
 from torch.distributed.checkpoint.filesystem import FileSystem
 from torch.distributed.checkpoint.stateful import Stateful
+from torch.multiprocessing.reductions import StorageWeakRef
 from torch.testing._internal.common_distributed import MultiProcContinuousTest
 from torch.testing._internal.common_utils import (
     instantiate_parametrized_tests,
@@ -131,6 +132,27 @@ class BlobState:
 
 
 class TestDistributedStateDictSaveLoad(TestCase):
+    def test_releases_previous_tensor_storage(self) -> None:
+        storages: list[StorageWeakRef] = []
+        live_counts = []
+
+        class TrackingReader(FileSystemReader):
+            def _load_item(self, req, stream):
+                item = super()._load_item(req, stream)
+                if isinstance(item, torch.Tensor):
+                    storages.append(StorageWeakRef(item.untyped_storage()))
+                    live_counts.append(sum(not ref.expired() for ref in storages))
+                return item
+
+        state = {"a": torch.tensor(1), "b": torch.tensor(2)}
+        target = {key: torch.zeros_like(value) for key, value in state.items()}
+        with tempfile.TemporaryDirectory() as path:
+            save(state, checkpoint_id=path, no_dist=True)
+            load(target, storage_reader=TrackingReader(path), no_dist=True)
+
+        self.assertEqual(target, state)
+        self.assertEqual(live_counts, [1, 1])
+
     @parametrize("thread_count", _THREAD_COUNTS)
     def test_read_write_only_tensor(self, thread_count) -> None:
         with tempfile.TemporaryDirectory() as path:
